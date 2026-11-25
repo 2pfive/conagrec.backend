@@ -1,0 +1,58 @@
+import assert from 'node:assert/strict'
+import type { Server } from 'node:http'
+import { after, before, test } from 'node:test'
+import { newDb } from 'pg-mem'
+import { createApp } from './app.ts'
+import { SCHEMA } from './db.ts'
+
+let server: Server
+let base = ''
+const config = { port: 0, databaseUrl: 'x', corsOrigins: ['http://localhost:5173'], adminToken: 'a'.repeat(24), trustProxy: false }
+
+before(async () => {
+  const { Pool } = newDb().adapters.createPg()
+  const pool = new Pool()
+  await pool.query(SCHEMA)
+  server = createApp(pool, config).listen(0)
+  base = `http://localhost:${(server.address() as { port: number }).port}`
+})
+after(() => server.close())
+
+const post = (path: string, body: unknown) =>
+  fetch(base + path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+
+const registration = {
+  lastName: 'Mouaya', firstName: 'Jean', phone: '+242 06 927 99 72', email: 'Jean@Example.com',
+  organization: 'HMI-MP', role: 'Pasteur', paymentReference: 'TXN89230492834', city: 'Brazzaville', category: 'pasteur', notes: '', consent: 'true',
+}
+
+test('inscription valide : référence générée côté serveur', async () => {
+  const res = await post('/registrations', registration)
+  assert.equal(res.status, 201)
+  assert.match(((await res.json()) as { reference: string }).reference, /^CONAGREC-[A-Z2-9]{6}$/)
+})
+
+test('inscription sans identifiant de transaction : 422', async () => {
+  const { paymentReference: _omit, ...rest } = registration
+  assert.equal((await post('/registrations', rest)).status, 422)
+})
+
+test('inscription invalide : 422', async () => {
+  const res = await post('/registrations', { ...registration, category: 'inconnue', consent: 'false' })
+  assert.equal(res.status, 422)
+})
+
+test('partenariat et contact', async () => {
+  const p = await post('/partner-requests', { organization: 'ACME', contactName: 'Paul Dupont', email: 'p@acme.cg', partnershipType: 'stand', consent: 'true' })
+  assert.equal(p.status, 201)
+  const c = await post('/contact-messages', { name: 'Paul Dupont', email: 'p@acme.cg', subject: 'Question', message: 'Bonjour', consent: 'true' })
+  assert.equal(c.status, 201)
+})
+
+test('admin : jeton requis, e-mail normalisé', async () => {
+  assert.equal((await fetch(`${base}/admin/registrations`)).status, 401)
+  const res = await fetch(`${base}/admin/registrations`, { headers: { Authorization: `Bearer ${config.adminToken}` } })
+  const rows = (await res.json()) as { email: string }[]
+  assert.equal(res.status, 200)
+  assert.equal(rows[0]?.email, 'jean@example.com')
+})
