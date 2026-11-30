@@ -9,6 +9,7 @@ import type { Config } from './config.ts'
 import { findRegistrationByReference, insertContact, insertOnlineRegistration, insertPartner, insertRegistration } from './db.ts'
 import { newToken } from './auth.ts'
 import { createPayments } from './payments.ts'
+import { currentFee, formatFee } from './fees.ts'
 import { createYabetooGateway, type PaymentGateway } from './yabetoo.ts'
 import { contactMail, createMailer, partnerMail, registrationMails, type Mail, type Mailer } from './mailer.ts'
 import { contactSchema, onlineRegistrationSchema, partnerSchema, registrationSchema } from './schemas.ts'
@@ -100,6 +101,7 @@ export function createApp(
         token,
         operator: data.momoOperator,
         msisdn: data.momoNumber,
+        feeAmount: await currentFee(pool, config),
       })
       res.status(201).json({ reference, paymentToken: token })
       const created = await findRegistrationByReference(pool, reference)
@@ -108,9 +110,10 @@ export function createApp(
   } else {
     // Paiement manuel : identifiant de transaction saisi, vérifié puis validé par un administrateur.
     app.post('/registrations', limiter, validated(registrationSchema), async (_req, res) => {
-      const reference = await insertRegistration(pool, res.locals.data)
+      const fee = await currentFee(pool, config)
+      const reference = await insertRegistration(pool, res.locals.data, fee)
       res.status(201).json({ reference })
-      notify(registrationMails(res.locals.data, reference, config.mailInbox, config.feeLabel, config.siteUrl))
+      notify(registrationMails(res.locals.data, reference, config.mailInbox, formatFee(fee), config.siteUrl))
     })
   }
 

@@ -12,6 +12,7 @@ import {
   verifyPassword,
 } from './auth.ts'
 import type { Config } from './config.ts'
+import { MAX_FEE, MIN_FEE, currentFee, feeOf, formatFee, saveFee } from './fees.ts'
 import {
   REGISTRATION_STATUSES,
   countAdmins,
@@ -44,6 +45,7 @@ const loginSchema = z.object({ email, password: z.string().min(1).max(200) })
 const newAdminSchema = z.object({ email, name: z.string().trim().min(2).max(80), password })
 const passwordChangeSchema = z.object({ currentPassword: z.string().min(1).max(200), newPassword: password })
 const rejectSchema = z.object({ reason: z.string().trim().min(3).max(500) })
+const settingsSchema = z.object({ feeAmount: z.number().int().min(MIN_FEE).max(MAX_FEE) })
 
 /** Crée le premier administrateur (ADMIN_EMAIL / ADMIN_PASSWORD) si la base n'en contient aucun. */
 export async function ensureBootstrapAdmin(pool: Pool, config: Config) {
@@ -123,6 +125,7 @@ export function registerAdminRoutes(
       rejectedBy: r.rejected_by ? (names.get(r.rejected_by) ?? null) : null,
       rejectionReason: r.rejection_reason,
       badgeUrl: r.status === 'validated' && r.badge_token && config.siteUrl ? badgeUrl(r.badge_token) : null,
+      feeAmount: feeOf(r, config),
       paymentMethod: r.payment_method,
       paymentStatus: r.payment_status,
       paymentOperator: r.payment_operator,
@@ -279,6 +282,21 @@ export function registerAdminRoutes(
     await logAction(pool, currentAdmin(res).id, 'badge_resent', r.reference)
     notify([validationMail(r, badgeUrl(r.badge_token), config.mailInbox)])
     res.json({ ok: true })
+  })
+
+  // --- Réglages ---
+  app.get('/admin/settings', requireAdmin, async (_req, res) => {
+    const feeAmount = await currentFee(pool, config)
+    res.json({ feeAmount, feeLabel: formatFee(feeAmount), minFee: MIN_FEE, maxFee: MAX_FEE, onlinePayment: config.yabetoo !== null })
+  })
+
+  app.post('/admin/settings', requireAdmin, async (req, res) => {
+    const data = parse(settingsSchema, req.body, res)
+    if (!data) return
+    const previous = await currentFee(pool, config)
+    await saveFee(pool, data.feeAmount)
+    await logAction(pool, currentAdmin(res).id, 'fee_changed', formatFee(data.feeAmount), `ancien montant : ${formatFee(previous)}`)
+    res.json({ feeAmount: data.feeAmount, feeLabel: formatFee(data.feeAmount), minFee: MIN_FEE, maxFee: MAX_FEE, onlinePayment: config.yabetoo !== null })
   })
 
   // --- Messages et journal ---

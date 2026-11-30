@@ -14,7 +14,7 @@ const ADMIN = { email: 'admin@conagrec.test', name: 'Admin Test', password: 'mot
 const config: Config = {
   port: 0, databaseUrl: 'x', corsOrigins: ['http://localhost:5173'], trustProxy: false,
   siteUrl: 'https://conagrec.test', bootstrapAdmin: ADMIN,
-  brevo: null, smtp: null, mailInbox: 'contact@conagrec.com', feeLabel: '10.000 FCFA', feeAmount: 10000, yabetoo: null,
+  brevo: null, smtp: null, mailInbox: 'contact@conagrec.com', feeAmount: 10000, yabetoo: null,
 }
 const sent: Mail[] = []
 const fakeMailer = { send: async (mail: Mail) => { sent.push(mail) } }

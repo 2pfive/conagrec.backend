@@ -35,8 +35,7 @@ export interface Config {
   smtp: SmtpConfig | null
   /** Boîte qui reçoit les notifications (inscriptions, partenariats, contacts). */
   mailInbox: string
-  feeLabel: string
-  /** Montant de l'inscription en FCFA (XAF), envoyé tel quel à YabetooPay. */
+  /** Montant par défaut du ticket en FCFA (XAF) ; modifiable ensuite dans l'administration. */
   feeAmount: number
   /** Paiement en ligne Mobile Money ; null : paiement manuel (identifiant de transaction saisi). */
   yabetoo: YabetooConfig | null
@@ -92,7 +91,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     brevo,
     smtp,
     mailInbox: env.MAIL_TO || brevo?.fromEmail || smtp?.user || '',
-    feeLabel: env.REGISTRATION_FEE_LABEL || '10.000 FCFA',
     feeAmount: Number(env.REGISTRATION_FEE_AMOUNT || 10000),
     yabetoo: loadYabetoo(env),
   }

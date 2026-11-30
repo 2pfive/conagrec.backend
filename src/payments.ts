@@ -3,6 +3,7 @@ import { rateLimit } from 'express-rate-limit'
 import type { Pool } from 'pg'
 import { z } from 'zod'
 import { newToken } from './auth.ts'
+import { currentFee, feeOf, formatFee } from './fees.ts'
 import type { Config } from './config.ts'
 import {
   findRegistrationByIntent,
@@ -71,7 +72,7 @@ export function createPayments({
       return
     }
     // Montant et devise revérifiés : on ne valide jamais un paiement inférieur aux frais.
-    if ((state.amount !== null && state.amount < config.feeAmount) || (state.currency !== null && state.currency !== 'xaf')) {
+    if ((state.amount !== null && state.amount < feeOf(r, config)) || (state.currency !== null && state.currency !== 'xaf')) {
       console.error(`[paiement] montant inattendu pour ${r.reference} : ${state.amount} ${state.currency}`)
       await markPaymentFailed(pool, r.id, 'Montant reçu incorrect : contactez l’organisation.')
       return
@@ -79,7 +80,7 @@ export function createPayments({
     const paid = await markPaidAndValidate(pool, r.id, state.transactionId ?? intentId, newToken())
     if (!paid) return // déjà traité par un autre canal
     await logAction(pool, SYSTEM_ADMIN_ID, 'payment_succeeded', paid.reference, state.transactionId ?? intentId)
-    const mails: Mail[] = [onlinePaymentMail(paid, config.mailInbox, config.feeLabel)]
+    const mails: Mail[] = [onlinePaymentMail(paid, config.mailInbox, formatFee(feeOf(paid, config)))]
     if (config.siteUrl && paid.badge_token) mails.push(validationMail(paid, badgeUrl(paid.badge_token), config.mailInbox))
     else console.error('[paiement] SITE_URL manquant : badge non envoyé pour', paid.reference)
     notify(mails)
@@ -90,7 +91,7 @@ export function createPayments({
     let intent: { id: string; clientSecret: string }
     try {
       intent = await gateway.createIntent({
-        amount: config.feeAmount,
+        amount: feeOf(r, config),
         description: `Inscription CONAGREC 1 — ${r.reference}`,
         reference: r.reference,
       })
@@ -144,6 +145,8 @@ export function createPayments({
   function publicStatus(r: RegistrationRow) {
     return {
       reference: r.reference,
+      amount: feeOf(r, config),
+      feeLabel: formatFee(feeOf(r, config)),
       status: r.payment_status === 'none' ? 'processing' : r.payment_status,
       operator: r.payment_operator,
       msisdn: r.payment_msisdn,
@@ -239,8 +242,10 @@ export function createPayments({
       res.json({ received: true })
     })
 
-    app.get('/payments-config', (_req, res) => {
-      res.json({ online: config.yabetoo !== null, amount: config.feeAmount, feeLabel: config.feeLabel })
+    /** Configuration publique du paiement : mode et montant en vigueur (affichés par le site). */
+    app.get('/payments-config', async (_req, res) => {
+      const amount = await currentFee(pool, config)
+      res.json({ online: config.yabetoo !== null, amount, feeLabel: formatFee(amount) })
     })
   }
 

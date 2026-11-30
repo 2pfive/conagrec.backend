@@ -22,6 +22,7 @@ CREATE TABLE IF NOT EXISTS registrations (
   rejected_at TIMESTAMPTZ,
   rejected_by INTEGER,
   rejection_reason TEXT NOT NULL DEFAULT '',
+  fee_amount INTEGER NOT NULL DEFAULT 0,
   payment_method TEXT NOT NULL DEFAULT 'manual',
   payment_status TEXT NOT NULL DEFAULT 'none',
   payment_token TEXT UNIQUE,
@@ -50,6 +51,10 @@ CREATE TABLE IF NOT EXISTS contact_messages (
   subject TEXT NOT NULL,
   message TEXT NOT NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS settings (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS admins (
   id SERIAL PRIMARY KEY,
@@ -84,6 +89,7 @@ export async function migrate(pool: Pool) {
     'rejected_at TIMESTAMPTZ',
     'rejected_by INTEGER',
     "rejection_reason TEXT NOT NULL DEFAULT ''",
+    'fee_amount INTEGER NOT NULL DEFAULT 0',
     "payment_method TEXT NOT NULL DEFAULT 'manual'",
     "payment_status TEXT NOT NULL DEFAULT 'none'",
     'payment_token TEXT UNIQUE',
@@ -108,14 +114,14 @@ function newReference(): string {
 }
 
 /** Insère une inscription et renvoie sa référence (générée ici, jamais par le navigateur). */
-export async function insertRegistration(pool: Pool, r: Record<string, string>): Promise<string> {
+export async function insertRegistration(pool: Pool, r: Record<string, string>, feeAmount: number): Promise<string> {
   for (let attempt = 0; attempt < 5; attempt++) {
     const reference = newReference()
     try {
       await pool.query(
-        `INSERT INTO registrations (reference, last_name, first_name, phone, email, organization, role, city, category, notes, payment_reference)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
-        [reference, r.lastName, r.firstName, r.phone, r.email, r.organization, r.role, r.city, r.category, r.notes, r.paymentReference],
+        `INSERT INTO registrations (reference, last_name, first_name, phone, email, organization, role, city, category, notes, payment_reference, fee_amount)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
+        [reference, r.lastName, r.firstName, r.phone, r.email, r.organization, r.role, r.city, r.category, r.notes, r.paymentReference, feeAmount],
       )
       return reference
     } catch (error) {
@@ -164,6 +170,8 @@ export interface RegistrationRow {
   rejected_at: Date | null
   rejected_by: number | null
   rejection_reason: string
+  /** Montant dû, figé à l'inscription (0 : inscription antérieure, montant par défaut). */
+  fee_amount: number
   /** « manual » : identifiant saisi, vérifié par un admin ; « online » : payé via YabetooPay. */
   payment_method: 'manual' | 'online'
   /** none (manuel) | processing | succeeded | failed */
@@ -319,17 +327,17 @@ export async function listPartners(pool: Pool) {
 export async function insertOnlineRegistration(
   pool: Pool,
   r: Record<string, string>,
-  payment: { token: string; operator: string; msisdn: string },
+  payment: { token: string; operator: string; msisdn: string; feeAmount: number },
 ): Promise<string> {
   for (let attempt = 0; attempt < 5; attempt++) {
     const reference = newReference()
     try {
       await pool.query(
         `INSERT INTO registrations (reference, last_name, first_name, phone, email, organization, role, city, category, notes,
-           payment_method, payment_status, payment_token, payment_operator, payment_msisdn, payment_started_at)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'online','processing',$11,$12,$13,$14)`,
+           payment_method, payment_status, payment_token, payment_operator, payment_msisdn, payment_started_at, fee_amount)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'online','processing',$11,$12,$13,$14,$15)`,
         [reference, r.lastName, r.firstName, r.phone, r.email, r.organization, r.role, r.city, r.category, r.notes,
-          payment.token, payment.operator, payment.msisdn, new Date().toISOString()],
+          payment.token, payment.operator, payment.msisdn, new Date().toISOString(), payment.feeAmount],
       )
       return reference
     } catch (error) {
@@ -393,4 +401,18 @@ export async function markPaidAndValidate(pool: Pool, id: number, transactionId:
     [now, transactionId, badgeToken, id],
   )
   return rows[0] ?? null
+}
+
+// ---------------------------------------------------------------------------
+// Réglages modifiables depuis l'administration
+// ---------------------------------------------------------------------------
+
+export async function getSetting(pool: Pool, key: string): Promise<string | null> {
+  const { rows } = await pool.query<{ value: string }>('SELECT value FROM settings WHERE key = $1', [key])
+  return rows[0]?.value ?? null
+}
+
+export async function setSetting(pool: Pool, key: string, value: string) {
+  const updated = await pool.query('UPDATE settings SET value = $1 WHERE key = $2', [value, key])
+  if (!updated.rowCount) await pool.query('INSERT INTO settings (key, value) VALUES ($1, $2)', [key, value])
 }

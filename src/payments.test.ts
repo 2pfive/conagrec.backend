@@ -14,17 +14,19 @@ const WEBHOOK_SECRET = 'whsec_test_secret'
 const config: Config = {
   port: 0, databaseUrl: 'x', corsOrigins: [], trustProxy: false,
   siteUrl: 'https://conagrec.test', bootstrapAdmin: { email: 'admin@conagrec.test', name: 'Admin', password: 'mot-de-passe-test-1' },
-  brevo: null, smtp: null, mailInbox: 'contact@conagrec.com', feeLabel: '10.000 FCFA', feeAmount: 10000,
+  brevo: null, smtp: null, mailInbox: 'contact@conagrec.com', feeAmount: 10000,
   yabetoo: { secretKey: 'sk_test_fake', webhookSecret: WEBHOOK_SECRET },
 }
 
 /** Faux YabetooPay : le résultat de la confirmation dépend du dernier chiffre du numéro (comme leur sandbox). */
 let intentCount = 0
+const intentAmounts: number[] = []
 const intents = new Map<string, IntentState & { msisdn: string }>()
 const confirmCalls: { msisdn: string; operator: string }[] = []
 const ok = (amount = 10000): IntentState => ({ outcome: 'succeeded', rawStatus: 'succeeded', amount, currency: 'xaf', transactionId: `TX${intentCount}`, failureMessage: null })
 const gateway: PaymentGateway = {
-  async createIntent() {
+  async createIntent({ amount }) {
+    intentAmounts.push(amount)
     intentCount++
     return { id: `pi_test_${intentCount}`, clientSecret: `cs_secret_${intentCount}` }
   },
@@ -178,4 +180,33 @@ test('signature de webhook : formats « t=…,v1=… » et « v1=… », horodat
   assert.ok(verifyWebhookSignature(body, `v1=${sig}`, t, 's', now))
   assert.ok(!verifyWebhookSignature(body, `v1=${sig}`, t, 'autre', now))
   assert.ok(!verifyWebhookSignature(body, `v1=${sig}`, t, 's', now + 3600 * 1000))
+})
+
+test('montant du ticket : modifiable par un admin, appliqué aux nouvelles inscriptions seulement', async () => {
+  const login = await post('/admin/login', { email: 'admin@conagrec.test', password: 'mot-de-passe-test-1' })
+  const { token } = (await login.json()) as { token: string }
+  const auth = { Authorization: `Bearer ${token}` }
+
+  assert.equal((await post('/admin/settings', { feeAmount: 15000 })).status, 401)
+  assert.equal((await post('/admin/settings', { feeAmount: 0 }, auth)).status, 422)
+  assert.equal((await post('/admin/settings', { feeAmount: 10000.5 }, auth)).status, 422)
+  const saved = await post('/admin/settings', { feeAmount: 15000 }, auth)
+  assert.equal(saved.status, 200)
+  assert.equal(((await saved.json()) as { feeLabel: string }).feeLabel, '15.000 FCFA')
+
+  assert.deepEqual(await (await fetch(`${base}/payments-config`)).json(), { online: true, amount: 15000, feeLabel: '15.000 FCFA' })
+
+  const res = await post('/registrations', participant('06 111 11 11', 'nouveau-tarif@example.com'))
+  const { paymentToken } = (await res.json()) as { paymentToken: string }
+  await flush()
+  assert.equal(intentAmounts.at(-1), 15000)
+  // Le faux YabetooPay confirme 10 000 : inférieur au nouveau montant, donc refusé.
+  assert.equal((await status(paymentToken)).status, 'failed')
+
+  const list = (await (await fetch(`${base}/admin/registrations`, { headers: auth })).json()) as { email: string; feeAmount: number }[]
+  assert.equal(list.find((r) => r.email === 'nouveau-tarif@example.com')?.feeAmount, 15000)
+  assert.equal(list.find((r) => r.email === 'jean@example.com')?.feeAmount, 10000)
+
+  const log = (await (await fetch(`${base}/admin/log`, { headers: auth })).json()) as { action: string; target: string }[]
+  assert.ok(log.some((l) => l.action === 'fee_changed' && l.target === '15.000 FCFA'))
 })
