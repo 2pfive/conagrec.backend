@@ -26,10 +26,30 @@ Côté site, définir `VITE_API_URL` (ex. `http://localhost:3000`).
 | `POST` | `/contact-messages` | `201` |
 | `GET` | `/health` | `{ "ok": true }` |
 | `GET` | `/badges/:jeton` | Badge d'une inscription **validée** (sinon `404`) |
+| `GET` | `/payments-config` | `{ online, amount, feeLabel }` |
+| `GET` · `POST` | `/payments/:jeton` · `/payments/:jeton/retry` | Suivi et nouvel essai du paiement en ligne |
+| `POST` | `/webhooks/yabetoo` | Notifications signées de YabetooPay |
 
 Erreurs : `422` (validation), `429` (trop de requêtes), `400` (JSON invalide). Les règles de `src/schemas.ts` doivent rester alignées sur `src/utils/validators.ts` et `src/data/forms.ts` du front.
 
-L'inscription exige `paymentReference`, l'identifiant de la transaction Mobile Money (10.000 FCFA). Le paiement est vérifié manuellement par l'organisation.
+Paiement manuel (sans clé YabetooPay) : l'inscription exige `paymentReference`, l'identifiant de la transaction Mobile Money, vérifié par un administrateur. Paiement en ligne : voir ci-dessous.
+
+## Paiement en ligne (YabetooPay)
+
+Avec `YABETOO_SECRET_KEY`, l'inscription se paie en ligne par Mobile Money (MTN ou Airtel, Congo) :
+
+1. `POST /registrations` (avec `momoOperator` = `mtn` | `airtel` et `momoNumber`, sans `paymentReference`) enregistre l'inscription et renvoie `{ reference, paymentToken }`.
+2. L'API crée un *payment intent* YabetooPay au montant en vigueur, puis le confirme : le participant reçoit la demande de paiement sur son téléphone et la valide avec son code secret.
+3. Le site suit le paiement avec `GET /payments/:paymentToken` (`processing` → `succeeded` | `failed`). En cas d'échec : `POST /payments/:paymentToken/retry` (autre numéro ou opérateur possible).
+4. Paiement confirmé (réponse de confirmation, suivi ou webhook) : le statut est **relu auprès de YabetooPay** et le montant revérifié, puis l'inscription est **validée automatiquement** et le badge envoyé, une seule fois (écriture idempotente).
+
+Webhook : déclarer `<URL de l'API>/webhooks/yabetoo` dans le tableau de bord YabetooPay (événement `intent.completed`) et renseigner `YABETOO_WEBHOOK_SECRET`. La signature HMAC-SHA256 (`X-Yabetoo-Webhook-Signature`, horodatage ±10 min) est vérifiée sur le corps brut. Un paiement « en cours » sans réponse depuis 4 minutes passe en échec (un webhook ultérieur peut encore le valider).
+
+Sans clé, le paiement reste manuel (identifiant de transaction saisi, validation par un administrateur). En développement, `npm run dev:memory` **simule** YabetooPay si aucune clé n'est définie (numéro finissant par 4 : solde insuffisant ; par 5 : refusé ; sinon réussi après 6 s).
+
+Points de la documentation YabetooPay à confirmer en sandbox avant la production : format exact de l'en-tête de signature (deux formes acceptées) et nom du champ portant l'identifiant de l'intention dans le webhook (`intentId`, `paymentIntentId`… : tous acceptés).
+
+**Montant du ticket** : `REGISTRATION_FEE_AMOUNT` par défaut, puis modifiable par un administrateur (`GET`/`POST /admin/settings`, de 100 à 500 000 FCFA, tracé dans le journal). Chaque inscription garde le montant en vigueur au moment où elle a été faite. `GET /payments-config` donne au site le mode de paiement et le montant courant.
 
 ## Administration et validation des inscriptions
 
@@ -42,8 +62,8 @@ L'inscription exige `paymentReference`, l'identifiant de la transaction Mobile M
 | Méthode | Route (toutes sauf `login` exigent une session) |
 |---|---|
 | `POST` | `/admin/login` · `/admin/logout` · `/admin/me/password` |
-| `GET` | `/admin/me` · `/admin/registrations[?status=pending\|validated\|rejected]` · `/admin/contact-messages` · `/admin/partner-requests` · `/admin/log` · `/admin/admins` |
-| `POST` | `/admin/registrations/:id/validate` · `/admin/registrations/:id/reject` (`{ reason }`) · `/admin/registrations/:id/resend-badge` · `/admin/admins` (`{ email, name, password }`) |
+| `GET` | `/admin/me` · `/admin/registrations[?status=pending\|validated\|rejected]` · `/admin/contact-messages` · `/admin/partner-requests` · `/admin/log` · `/admin/admins` · `/admin/settings` |
+| `POST` | `/admin/registrations/:id/validate` · `/admin/registrations/:id/reject` (`{ reason }`) · `/admin/registrations/:id/resend-badge` · `/admin/admins` (`{ email, name, password }`) · `/admin/settings` (`{ feeAmount }`) |
 
 ## E-mails
 
