@@ -17,8 +17,11 @@ export interface Config {
   port: number
   databaseUrl: string
   corsOrigins: string[]
-  adminToken: string
   trustProxy: boolean
+  /** URL publique du site, sans slash final : liens des badges et de l'administration dans les e-mails. */
+  siteUrl: string
+  /** Premier compte administrateur, créé au démarrage si aucun n'existe encore. */
+  bootstrapAdmin: { email: string; name: string; password: string } | null
   /** Envoi par l'API HTTPS de Brevo (prioritaire sur le SMTP quand BREVO_API_KEY est défini). */
   brevo: BrevoConfig | null
   /** null : pas d'envoi SMTP. */
@@ -54,16 +57,20 @@ function loadBrevo(env: NodeJS.ProcessEnv): BrevoConfig | null {
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const databaseUrl = env.DATABASE_URL ?? ''
   if (databaseUrl === '') throw new Error('DATABASE_URL est obligatoire.')
-  const adminToken = env.ADMIN_TOKEN ?? ''
-  if (adminToken !== '' && adminToken.length < 24) throw new Error('ADMIN_TOKEN doit faire au moins 24 caractères.')
+  const adminEmail = (env.ADMIN_EMAIL ?? '').trim().toLowerCase()
+  const adminPassword = env.ADMIN_PASSWORD ?? ''
+  if (adminEmail !== '' && adminPassword.length < 12) {
+    throw new Error('ADMIN_EMAIL est défini : ADMIN_PASSWORD doit faire au moins 12 caractères.')
+  }
   const brevo = loadBrevo(env)
   const smtp = brevo ? null : loadSmtp(env)
   return {
     port: Number(env.PORT ?? 3000),
     databaseUrl,
     corsOrigins: (env.CORS_ORIGINS ?? '').split(',').map((o) => o.trim()).filter(Boolean),
-    adminToken,
     trustProxy: env.TRUST_PROXY === '1',
+    siteUrl: (env.SITE_URL ?? '').replace(/\/+$/, ''),
+    bootstrapAdmin: adminEmail ? { email: adminEmail, name: env.ADMIN_NAME || 'Administrateur', password: adminPassword } : null,
     brevo,
     smtp,
     mailInbox: env.MAIL_TO || brevo?.fromEmail || smtp?.user || '',

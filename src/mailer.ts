@@ -79,7 +79,7 @@ const lines = (rows: [string, string][]) =>
 
 type Data = Record<string, string>
 
-export function registrationMails(d: Data, reference: string, inbox: string, feeLabel: string): Mail[] {
+export function registrationMails(d: Data, reference: string, inbox: string, feeLabel: string, siteUrl: string): Mail[] {
   const name = oneLine(`${d.firstName} ${d.lastName}`)
   return [
     {
@@ -98,7 +98,9 @@ export function registrationMails(d: Data, reference: string, inbox: string, fee
         ['Catégorie', d.category],
         ['Transaction Mobile Money', d.paymentReference],
         ['Informations complémentaires', d.notes],
-      ]) + `\n\nPaiement de ${feeLabel} à vérifier.`,
+      ]) +
+        `\n\nPaiement de ${feeLabel} à vérifier, puis valider ou refuser l'inscription` +
+        (siteUrl ? ` : ${siteUrl}/admin` : " dans l'administration."),
     },
     {
       to: d.email,
@@ -112,8 +114,8 @@ export function registrationMails(d: Data, reference: string, inbox: string, fee
         `Référence : ${reference}`,
         `Transaction Mobile Money : ${d.paymentReference} (${feeLabel})`,
         '',
-        "Votre inscription sera validée après vérification de votre paiement par l'organisation.",
-        "Conservez votre badge (code QR) : il vous sera demandé à l'accueil.",
+        "L'organisation va vérifier votre paiement. Dès que votre inscription sera validée,",
+        "vous recevrez par e-mail le lien vers votre badge (avec code QR), à présenter à l'accueil.",
         '',
         'Une question ? Répondez simplement à cet e-mail.',
         '',
@@ -146,4 +148,46 @@ export const contactMail = (d: Data, inbox: string): Mail => ({
     ['E-mail', d.email],
     ['Objet', d.subject],
   ]) + `\n\n${d.message}`,
+})
+
+type Registration = { reference: string; first_name: string; email: string }
+
+export const validationMail = (r: Registration, badgeUrl: string, inbox: string): Mail => ({
+  to: r.email,
+  replyTo: inbox,
+  subject: `CONAGREC 1 — inscription validée, votre badge (${r.reference})`,
+  text: [
+    `Bonjour ${oneLine(r.first_name)},`,
+    '',
+    'Votre paiement a été vérifié : votre inscription à CONAGREC 1 est validée.',
+    '',
+    'Votre badge personnel, avec code QR :',
+    badgeUrl,
+    '',
+    "Enregistrez-le en PDF ou imprimez-le, et présentez-le à l'accueil, sur papier ou sur votre téléphone.",
+    'Ce lien est personnel : ne le partagez pas.',
+    '',
+    `Référence : ${r.reference}`,
+    'Du 16 au 20 décembre 2026, salle de culte de la HMI, Moungali, Brazzaville.',
+    '',
+    "L'équipe CONAGREC 1",
+  ].join('\n'),
+})
+
+export const rejectionMail = (r: Registration, reason: string, inbox: string): Mail => ({
+  to: r.email,
+  replyTo: inbox,
+  subject: `CONAGREC 1 — votre inscription n'a pas pu être validée (${r.reference})`,
+  text: [
+    `Bonjour ${oneLine(r.first_name)},`,
+    '',
+    "Nous n'avons pas pu valider votre inscription à CONAGREC 1.",
+    '',
+    `Motif : ${reason}`,
+    '',
+    'Pour régulariser votre situation, répondez simplement à cet e-mail en rappelant votre référence',
+    `(${r.reference}) et l'identifiant de votre transaction Mobile Money.`,
+    '',
+    "L'équipe CONAGREC 1",
+  ].join('\n'),
 })

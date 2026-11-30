@@ -1,20 +1,14 @@
-import { timingSafeEqual } from 'node:crypto'
 import cors from 'cors'
 import express, { type NextFunction, type Request, type Response } from 'express'
 import { rateLimit } from 'express-rate-limit'
 import helmet from 'helmet'
 import type { Pool } from 'pg'
 import type { ZodType } from 'zod'
+import { registerAdminRoutes } from './admin.ts'
 import type { Config } from './config.ts'
 import { insertContact, insertPartner, insertRegistration } from './db.ts'
 import { contactMail, createMailer, partnerMail, registrationMails, type Mail, type Mailer } from './mailer.ts'
 import { contactSchema, partnerSchema, registrationSchema } from './schemas.ts'
-
-const safeEqual = (a: string, b: string) => {
-  const x = Buffer.from(a)
-  const y = Buffer.from(b)
-  return x.length === y.length && timingSafeEqual(x, y)
-}
 
 export function createApp(pool: Pool, config: Config, mailer: Mailer = createMailer(config)) {
   const app = express()
@@ -73,7 +67,7 @@ export function createApp(pool: Pool, config: Config, mailer: Mailer = createMai
   app.post('/registrations', limiter, validated(registrationSchema), async (_req, res) => {
     const reference = await insertRegistration(pool, res.locals.data)
     res.status(201).json({ reference })
-    notify(registrationMails(res.locals.data, reference, config.mailInbox, config.feeLabel))
+    notify(registrationMails(res.locals.data, reference, config.mailInbox, config.feeLabel, config.siteUrl))
   })
 
   app.post('/partner-requests', limiter, validated(partnerSchema), async (_req, res) => {
@@ -88,22 +82,7 @@ export function createApp(pool: Pool, config: Config, mailer: Mailer = createMai
     notify([contactMail(res.locals.data, config.mailInbox)])
   })
 
-  // Lecture seule, protégée par un jeton. Désactivée si ADMIN_TOKEN est vide.
-  const admin = (req: Request, res: Response, next: NextFunction) => {
-    const token = (req.get('authorization') ?? '').replace(/^Bearer /, '')
-    if (config.adminToken === '' || !safeEqual(token, config.adminToken)) {
-      res.status(401).json({ error: 'unauthorized' })
-      return
-    }
-    next()
-  }
-  const tables = { registrations: 'registrations', 'partner-requests': 'partner_requests', 'contact-messages': 'contact_messages' }
-  for (const [path, table] of Object.entries(tables)) {
-    app.get(`/admin/${path}`, admin, async (_req, res) => {
-      const { rows } = await pool.query(`SELECT * FROM ${table} ORDER BY id DESC LIMIT 1000`)
-      res.json(rows)
-    })
-  }
+  registerAdminRoutes(app, { pool, config, notify })
 
   app.use((_req, res) => {
     res.status(404).json({ error: 'not_found' })
