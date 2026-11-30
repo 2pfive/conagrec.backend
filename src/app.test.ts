@@ -3,14 +3,14 @@ import type { Server } from 'node:http'
 import { after, before, test } from 'node:test'
 import { newDb } from 'pg-mem'
 import { createApp } from './app.ts'
-import type { Mail } from './mailer.ts'
+import { createBrevoMailer, type Mail } from './mailer.ts'
 import { SCHEMA } from './db.ts'
 
 let server: Server
 let base = ''
 const config = {
   port: 0, databaseUrl: 'x', corsOrigins: ['http://localhost:5173'], adminToken: 'a'.repeat(24), trustProxy: false,
-  smtp: null, mailInbox: 'contact@conagrec.com', feeLabel: '10.000 FCFA',
+  brevo: null, smtp: null, mailInbox: 'contact@conagrec.com', feeLabel: '10.000 FCFA',
 }
 const sent: Mail[] = []
 const fakeMailer = { send: async (mail: Mail) => { sent.push(mail) } }
@@ -90,4 +90,29 @@ test('contact sans objet : accepté, objet de l’e-mail par défaut', async () 
   await new Promise((r) => setTimeout(r, 20))
   assert.equal(sent[0]?.subject, 'Contact site — message de Paul Dupont')
   assert.equal(sent[0]?.replyTo, 'p@acme.cg')
+})
+
+test('Brevo : requête HTTPS attendue par l’API', async () => {
+  const calls: { url: string; init: RequestInit }[] = []
+  const fakeFetch = (async (url: string, init: RequestInit) => {
+    calls.push({ url, init })
+    return new Response('{"messageId":"x"}', { status: 201 })
+  }) as unknown as typeof fetch
+  const mailer = createBrevoMailer({ apiKey: 'cle', fromName: 'CONAGREC 1', fromEmail: 'contact@conagrec.com' }, fakeFetch)
+  await mailer.send({ to: 'jean@example.com', replyTo: 'contact@conagrec.com', subject: 'Objet', text: 'Corps' })
+  assert.equal(calls[0]?.url, 'https://api.brevo.com/v3/smtp/email')
+  assert.equal((calls[0]?.init.headers as Record<string, string>)['api-key'], 'cle')
+  assert.deepEqual(JSON.parse(calls[0]?.init.body as string), {
+    sender: { name: 'CONAGREC 1', email: 'contact@conagrec.com' },
+    to: [{ email: 'jean@example.com' }],
+    replyTo: { email: 'contact@conagrec.com' },
+    subject: 'Objet',
+    textContent: 'Corps',
+  })
+})
+
+test('Brevo : une réponse en erreur lève une exception', async () => {
+  const fakeFetch = (async () => new Response('{"message":"Key not found"}', { status: 401 })) as unknown as typeof fetch
+  const mailer = createBrevoMailer({ apiKey: 'mauvaise', fromName: 'CONAGREC 1', fromEmail: 'contact@conagrec.com' }, fakeFetch)
+  await assert.rejects(mailer.send({ to: 'a@b.cg', subject: 'x', text: 'y' }), /401/)
 })

@@ -1,5 +1,5 @@
 import nodemailer from 'nodemailer'
-import type { SmtpConfig } from './config.ts'
+import type { BrevoConfig, Config, SmtpConfig } from './config.ts'
 
 export interface Mail {
   to: string
@@ -12,15 +12,45 @@ export interface Mailer {
   send(mail: Mail): Promise<void>
 }
 
-/** Sans configuration SMTP, les e-mails sont ignorés (journalisés) : l'API reste utilisable. */
-export function createMailer(smtp: SmtpConfig | null): Mailer {
-  if (!smtp) {
-    return {
-      async send(mail) {
-        console.warn(`[mail] SMTP non configuré, e-mail non envoyé : « ${mail.subject} »`)
-      },
-    }
+/** Choisit le mode d'envoi : Brevo (API HTTPS), sinon SMTP, sinon aucun (e-mails journalisés). */
+export function createMailer(config: Pick<Config, 'brevo' | 'smtp'>): Mailer {
+  if (config.brevo) return createBrevoMailer(config.brevo)
+  if (config.smtp) return createSmtpMailer(config.smtp)
+  return {
+    async send(mail) {
+      console.warn(`[mail] envoi non configuré (BREVO_API_KEY ou SMTP_HOST), e-mail non envoyé : « ${mail.subject} »`)
+    },
   }
+}
+
+/**
+ * Envoi par l'API transactionnelle de Brevo, en HTTPS (port 443). Sert quand l'hébergeur
+ * bloque les ports SMTP sortants, comme l'offre gratuite de Render.
+ */
+export function createBrevoMailer(brevo: BrevoConfig, fetchImpl: typeof fetch = fetch): Mailer {
+  return {
+    async send(mail) {
+      const response = await fetchImpl('https://api.brevo.com/v3/smtp/email', {
+        method: 'POST',
+        headers: { 'api-key': brevo.apiKey, 'content-type': 'application/json', accept: 'application/json' },
+        body: JSON.stringify({
+          sender: { name: brevo.fromName, email: brevo.fromEmail },
+          to: [{ email: mail.to }],
+          ...(mail.replyTo ? { replyTo: { email: mail.replyTo } } : {}),
+          subject: mail.subject,
+          textContent: mail.text,
+        }),
+        signal: AbortSignal.timeout(15_000),
+      })
+      if (!response.ok) {
+        const detail = await response.text().catch(() => '')
+        throw new Error(`Brevo a répondu ${response.status} ${detail.slice(0, 300)}`)
+      }
+    },
+  }
+}
+
+function createSmtpMailer(smtp: SmtpConfig): Mailer {
   const transport = nodemailer.createTransport({
     host: smtp.host,
     port: smtp.port,

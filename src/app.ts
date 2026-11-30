@@ -16,7 +16,7 @@ const safeEqual = (a: string, b: string) => {
   return x.length === y.length && timingSafeEqual(x, y)
 }
 
-export function createApp(pool: Pool, config: Config, mailer: Mailer = createMailer(config.smtp)) {
+export function createApp(pool: Pool, config: Config, mailer: Mailer = createMailer(config)) {
   const app = express()
 
   // Envoyé après l'enregistrement en base et sans bloquer la réponse :
@@ -24,7 +24,7 @@ export function createApp(pool: Pool, config: Config, mailer: Mailer = createMai
   const notify = (mails: Mail[]) => {
     for (const mail of mails) {
       if (mail.to === '') {
-        console.warn(`[mail] aucun destinataire (définir MAIL_TO ou SMTP_USER), e-mail non envoyé : « ${mail.subject} »`)
+        console.warn(`[mail] aucun destinataire (définir MAIL_TO), e-mail non envoyé : « ${mail.subject} »`)
         continue
       }
       mailer.send(mail).catch((error: Error) => console.error(`[mail] échec « ${mail.subject} » : ${error.message}`))

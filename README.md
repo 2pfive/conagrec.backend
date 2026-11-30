@@ -33,14 +33,17 @@ L'inscription exige `paymentReference`, l'identifiant de la transaction Mobile M
 
 ## E-mails
 
-Après chaque enregistrement en base (jamais avant, et sans bloquer la réponse : une panne SMTP ne fait perdre aucune inscription) :
+Après chaque enregistrement en base (jamais avant, et sans bloquer la réponse : une panne d'envoi ne fait perdre aucune inscription) :
 
 * **Inscription** : notification à `MAIL_TO` (réponse directe au participant) et e-mail de confirmation au participant avec sa référence.
 * **Partenariat / contact** : notification à `MAIL_TO`, en « Répondre à » l'expéditeur.
 
-Configuration (voir `.env.example`) : boîte LWS `contact@conagrec.com`, `SMTP_HOST=mail98.lwspanel.com`, port 465. **Ne pas utiliser `mail.conagrec.com`** : le certificat SSL de LWS ne couvre que `*.lwspanel.com`. Sans `SMTP_HOST`, les e-mails sont simplement journalisés.
+Deux modes d'envoi (voir `.env.example`), testables avec `npm run mail:test` :
 
-Hébergeur : vérifier que les ports SMTP sortants (465/587) sont ouverts. Certaines offres gratuites, dont Render, les bloquent.
+* **Brevo (production sur Render)** : API HTTPS, `BREVO_API_KEY` + `MAIL_FROM_EMAIL=contact@conagrec.com`. Nécessaire parce que l'offre gratuite de Render bloque les ports SMTP sortants (constaté : `Connection timeout` vers LWS). Le domaine `conagrec.com` doit être authentifié dans Brevo (enregistrements SPF/DKIM/DMARC à ajouter dans la zone DNS chez LWS), sinon les e-mails partent en spam ou sont refusés. Offre gratuite : 300 e-mails par jour.
+* **SMTP LWS** : `SMTP_HOST=mail98.lwspanel.com`, port 465 (pas `mail.conagrec.com` : le certificat SSL ne couvre que `*.lwspanel.com`). Utilisable sur un hébergeur qui ouvre les ports SMTP.
+
+Si `BREVO_API_KEY` est défini, il est prioritaire. Sans aucun des deux, les e-mails sont seulement journalisés.
 
 ## Pas encore fait
 
