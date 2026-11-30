@@ -27,7 +27,10 @@ export function createApp(pool: Pool, config: Config, mailer: Mailer = createMai
         console.warn(`[mail] aucun destinataire (définir MAIL_TO), e-mail non envoyé : « ${mail.subject} »`)
         continue
       }
-      mailer.send(mail).catch((error: Error) => console.error(`[mail] échec « ${mail.subject} » : ${error.message}`))
+      mailer
+        .send(mail)
+        .then((id) => console.log(`[mail] accepté « ${mail.subject} » → ${mail.to}${id ? ` (${id})` : ''}`))
+        .catch((error: Error) => console.error(`[mail] échec « ${mail.subject} » : ${error.message}`))
     }
   }
   app.disable('x-powered-by')

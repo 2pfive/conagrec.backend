@@ -9,7 +9,8 @@ export interface Mail {
 }
 
 export interface Mailer {
-  send(mail: Mail): Promise<void>
+  /** Renvoie l'identifiant du message chez le fournisseur, quand il est connu. */
+  send(mail: Mail): Promise<string | void>
 }
 
 /** Choisit le mode d'envoi : Brevo (API HTTPS), sinon SMTP, sinon aucun (e-mails journalisés). */
@@ -46,6 +47,8 @@ export function createBrevoMailer(brevo: BrevoConfig, fetchImpl: typeof fetch = 
         const detail = await response.text().catch(() => '')
         throw new Error(`Brevo a répondu ${response.status} ${detail.slice(0, 300)}`)
       }
+      const body = (await response.json().catch(() => null)) as { messageId?: string } | null
+      return body?.messageId
     },
   }
 }
@@ -59,7 +62,8 @@ function createSmtpMailer(smtp: SmtpConfig): Mailer {
   })
   return {
     async send(mail) {
-      await transport.sendMail({ from: smtp.from, ...mail })
+      const info = await transport.sendMail({ from: smtp.from, ...mail })
+      return info.messageId
     },
   }
 }
