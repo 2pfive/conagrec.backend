@@ -10,7 +10,7 @@
     "dev": "node --watch src/index.ts",
     "start": "node src/index.ts",
     "typecheck": "tsc --noEmit",
-    "test": "node --test src/app.test.ts",
+    "test": "node --test src/app.test.ts src/payments.test.ts",
     "dev:memory": "node --watch src/dev-memory.ts",
     "mail:test": "node --env-file=.env src/mail-test.ts"
   },

@@ -13,6 +13,13 @@ export interface BrevoConfig {
   fromEmail: string
 }
 
+export interface YabetooConfig {
+  /** sk_test_… (sandbox) ou sk_live_… (production) : l'environnement est déduit du préfixe. */
+  secretKey: string
+  /** Secret de signature des webhooks (tableau de bord YabetooPay, Développeurs > Webhooks). Vide : webhooks refusés. */
+  webhookSecret: string
+}
+
 export interface Config {
   port: number
   databaseUrl: string
@@ -29,6 +36,10 @@ export interface Config {
   /** Boîte qui reçoit les notifications (inscriptions, partenariats, contacts). */
   mailInbox: string
   feeLabel: string
+  /** Montant de l'inscription en FCFA (XAF), envoyé tel quel à YabetooPay. */
+  feeAmount: number
+  /** Paiement en ligne Mobile Money ; null : paiement manuel (identifiant de transaction saisi). */
+  yabetoo: YabetooConfig | null
 }
 
 function loadSmtp(env: NodeJS.ProcessEnv): SmtpConfig | null {
@@ -54,6 +65,13 @@ function loadBrevo(env: NodeJS.ProcessEnv): BrevoConfig | null {
   return { apiKey, fromEmail, fromName: env.MAIL_FROM_NAME || 'CONAGREC 1' }
 }
 
+function loadYabetoo(env: NodeJS.ProcessEnv): YabetooConfig | null {
+  const secretKey = env.YABETOO_SECRET_KEY ?? ''
+  if (secretKey === '') return null
+  if (!/^sk_(test|live)_/.test(secretKey)) throw new Error('YABETOO_SECRET_KEY doit commencer par sk_test_ ou sk_live_.')
+  return { secretKey, webhookSecret: env.YABETOO_WEBHOOK_SECRET ?? '' }
+}
+
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const databaseUrl = env.DATABASE_URL ?? ''
   if (databaseUrl === '') throw new Error('DATABASE_URL est obligatoire.')
@@ -75,5 +93,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     smtp,
     mailInbox: env.MAIL_TO || brevo?.fromEmail || smtp?.user || '',
     feeLabel: env.REGISTRATION_FEE_LABEL || '10.000 FCFA',
+    feeAmount: Number(env.REGISTRATION_FEE_AMOUNT || 10000),
+    yabetoo: loadYabetoo(env),
   }
 }

@@ -6,11 +6,26 @@ import type { Pool } from 'pg'
 import type { ZodType } from 'zod'
 import { registerAdminRoutes } from './admin.ts'
 import type { Config } from './config.ts'
-import { insertContact, insertPartner, insertRegistration } from './db.ts'
+import { findRegistrationByReference, insertContact, insertOnlineRegistration, insertPartner, insertRegistration } from './db.ts'
+import { newToken } from './auth.ts'
+import { createPayments } from './payments.ts'
+import { createYabetooGateway, type PaymentGateway } from './yabetoo.ts'
 import { contactMail, createMailer, partnerMail, registrationMails, type Mail, type Mailer } from './mailer.ts'
-import { contactSchema, partnerSchema, registrationSchema } from './schemas.ts'
+import { contactSchema, onlineRegistrationSchema, partnerSchema, registrationSchema } from './schemas.ts'
 
-export function createApp(pool: Pool, config: Config, mailer: Mailer = createMailer(config)) {
+/** Sans clé YabetooPay, une passerelle qui refuse tout appel (le paiement en ligne est alors désactivé). */
+const noGateway: PaymentGateway = {
+  createIntent: () => Promise.reject(new Error('YabetooPay non configuré')),
+  confirmIntent: () => Promise.reject(new Error('YabetooPay non configuré')),
+  getIntent: () => Promise.reject(new Error('YabetooPay non configuré')),
+}
+
+export function createApp(
+  pool: Pool,
+  config: Config,
+  mailer: Mailer = createMailer(config),
+  gateway: PaymentGateway = config.yabetoo ? createYabetooGateway(config.yabetoo) : noGateway,
+) {
   const app = express()
 
   // Envoyé après l'enregistrement en base et sans bloquer la réponse :
@@ -32,7 +47,15 @@ export function createApp(pool: Pool, config: Config, mailer: Mailer = createMai
 
   app.use(helmet())
   app.use(cors({ origin: config.corsOrigins, methods: ['GET', 'POST'] }))
-  app.use(express.json({ limit: '20kb' }))
+  // Le corps brut est conservé : la signature des webhooks YabetooPay se calcule dessus.
+  app.use(
+    express.json({
+      limit: '20kb',
+      verify: (req, _res, buf) => {
+        ;(req as Request & { rawBody?: Buffer }).rawBody = Buffer.from(buf)
+      },
+    }),
+  )
 
   // Données personnelles : jamais de mise en cache.
   app.use((_req, res, next) => {
@@ -64,11 +87,32 @@ export function createApp(pool: Pool, config: Config, mailer: Mailer = createMai
     next()
   }
 
-  app.post('/registrations', limiter, validated(registrationSchema), async (_req, res) => {
-    const reference = await insertRegistration(pool, res.locals.data)
-    res.status(201).json({ reference })
-    notify(registrationMails(res.locals.data, reference, config.mailInbox, config.feeLabel, config.siteUrl))
-  })
+  const payments = createPayments({ pool, config, gateway, notify })
+  payments.register(app)
+
+  if (config.yabetoo) {
+    // Paiement en ligne : l'inscription est créée, puis la demande de paiement part sur le téléphone.
+    // Le badge est envoyé automatiquement dès que YabetooPay confirme le paiement.
+    app.post('/registrations', limiter, validated(onlineRegistrationSchema), async (_req, res) => {
+      const data = res.locals.data
+      const token = newToken()
+      const reference = await insertOnlineRegistration(pool, data, {
+        token,
+        operator: data.momoOperator,
+        msisdn: data.momoNumber,
+      })
+      res.status(201).json({ reference, paymentToken: token })
+      const created = await findRegistrationByReference(pool, reference)
+      if (created) payments.startInBackground(created)
+    })
+  } else {
+    // Paiement manuel : identifiant de transaction saisi, vérifié puis validé par un administrateur.
+    app.post('/registrations', limiter, validated(registrationSchema), async (_req, res) => {
+      const reference = await insertRegistration(pool, res.locals.data)
+      res.status(201).json({ reference })
+      notify(registrationMails(res.locals.data, reference, config.mailInbox, config.feeLabel, config.siteUrl))
+    })
+  }
 
   app.post('/partner-requests', limiter, validated(partnerSchema), async (_req, res) => {
     await insertPartner(pool, res.locals.data)

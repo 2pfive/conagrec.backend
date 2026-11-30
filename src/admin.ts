@@ -96,7 +96,9 @@ export function registerAdminRoutes(
   const publicAdmin = (a: Pick<AdminRow, 'id' | 'email' | 'name'>) => ({ id: a.id, email: a.email, name: a.name })
 
   async function adminNames() {
-    return new Map((await listAdmins(pool)).map((a) => [a.id, a.name]))
+    const names = new Map((await listAdmins(pool)).map((a) => [a.id, a.name]))
+    names.set(0, 'Paiement en ligne') // actions automatiques (SYSTEM_ADMIN_ID)
+    return names
   }
 
   function toRegistration(r: RegistrationRow, names: Map<number, string>) {
@@ -121,6 +123,12 @@ export function registerAdminRoutes(
       rejectedBy: r.rejected_by ? (names.get(r.rejected_by) ?? null) : null,
       rejectionReason: r.rejection_reason,
       badgeUrl: r.status === 'validated' && r.badge_token && config.siteUrl ? badgeUrl(r.badge_token) : null,
+      paymentMethod: r.payment_method,
+      paymentStatus: r.payment_status,
+      paymentOperator: r.payment_operator,
+      paymentMsisdn: r.payment_msisdn,
+      paymentFailure: r.payment_failure,
+      paidAt: isoOrNull(r.paid_at),
     }
   }
 

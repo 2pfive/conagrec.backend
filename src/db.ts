@@ -22,6 +22,15 @@ CREATE TABLE IF NOT EXISTS registrations (
   rejected_at TIMESTAMPTZ,
   rejected_by INTEGER,
   rejection_reason TEXT NOT NULL DEFAULT '',
+  payment_method TEXT NOT NULL DEFAULT 'manual',
+  payment_status TEXT NOT NULL DEFAULT 'none',
+  payment_token TEXT UNIQUE,
+  payment_intent_id TEXT,
+  payment_operator TEXT NOT NULL DEFAULT '',
+  payment_msisdn TEXT NOT NULL DEFAULT '',
+  payment_failure TEXT NOT NULL DEFAULT '',
+  payment_started_at TIMESTAMPTZ,
+  paid_at TIMESTAMPTZ,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE TABLE IF NOT EXISTS partner_requests (
@@ -75,6 +84,15 @@ export async function migrate(pool: Pool) {
     'rejected_at TIMESTAMPTZ',
     'rejected_by INTEGER',
     "rejection_reason TEXT NOT NULL DEFAULT ''",
+    "payment_method TEXT NOT NULL DEFAULT 'manual'",
+    "payment_status TEXT NOT NULL DEFAULT 'none'",
+    'payment_token TEXT UNIQUE',
+    'payment_intent_id TEXT',
+    "payment_operator TEXT NOT NULL DEFAULT ''",
+    "payment_msisdn TEXT NOT NULL DEFAULT ''",
+    "payment_failure TEXT NOT NULL DEFAULT ''",
+    'payment_started_at TIMESTAMPTZ',
+    'paid_at TIMESTAMPTZ',
   ]) {
     await pool.query(`ALTER TABLE registrations ADD COLUMN IF NOT EXISTS ${column}`)
   }
@@ -146,6 +164,17 @@ export interface RegistrationRow {
   rejected_at: Date | null
   rejected_by: number | null
   rejection_reason: string
+  /** « manual » : identifiant saisi, vérifié par un admin ; « online » : payé via YabetooPay. */
+  payment_method: 'manual' | 'online'
+  /** none (manuel) | processing | succeeded | failed */
+  payment_status: 'none' | 'processing' | 'succeeded' | 'failed'
+  payment_token: string | null
+  payment_intent_id: string | null
+  payment_operator: string
+  payment_msisdn: string
+  payment_failure: string
+  payment_started_at: Date | null
+  paid_at: Date | null
   created_at: Date
 }
 
@@ -280,4 +309,88 @@ export async function listContacts(pool: Pool) {
 
 export async function listPartners(pool: Pool) {
   return (await pool.query('SELECT * FROM partner_requests ORDER BY id DESC LIMIT 2000')).rows
+}
+
+// ---------------------------------------------------------------------------
+// Paiement en ligne (YabetooPay)
+// ---------------------------------------------------------------------------
+
+/** Inscription payée en ligne : le paiement démarre juste après (statut « processing »). */
+export async function insertOnlineRegistration(
+  pool: Pool,
+  r: Record<string, string>,
+  payment: { token: string; operator: string; msisdn: string },
+): Promise<string> {
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const reference = newReference()
+    try {
+      await pool.query(
+        `INSERT INTO registrations (reference, last_name, first_name, phone, email, organization, role, city, category, notes,
+           payment_method, payment_status, payment_token, payment_operator, payment_msisdn, payment_started_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'online','processing',$11,$12,$13,$14)`,
+        [reference, r.lastName, r.firstName, r.phone, r.email, r.organization, r.role, r.city, r.category, r.notes,
+          payment.token, payment.operator, payment.msisdn, new Date().toISOString()],
+      )
+      return reference
+    } catch (error) {
+      if ((error as { code?: string }).code !== '23505') throw error
+    }
+  }
+  throw new Error('Impossible de générer une référence unique.')
+}
+
+export async function findRegistrationByReference(pool: Pool, reference: string) {
+  const { rows } = await pool.query<RegistrationRow>('SELECT * FROM registrations WHERE reference = $1', [reference])
+  return rows[0] ?? null
+}
+
+export async function findRegistrationByPaymentToken(pool: Pool, token: string) {
+  const { rows } = await pool.query<RegistrationRow>('SELECT * FROM registrations WHERE payment_token = $1', [token])
+  return rows[0] ?? null
+}
+
+export async function findRegistrationByIntent(pool: Pool, intentId: string) {
+  const { rows } = await pool.query<RegistrationRow>('SELECT * FROM registrations WHERE payment_intent_id = $1', [intentId])
+  return rows[0] ?? null
+}
+
+export const setPaymentIntent = (pool: Pool, id: number, intentId: string) =>
+  pool.query('UPDATE registrations SET payment_intent_id = $1 WHERE id = $2', [intentId, id])
+
+/** Nouvelle tentative (autre numéro ou opérateur) après un échec. */
+export async function restartPayment(pool: Pool, id: number, operator: string, msisdn: string) {
+  const { rows } = await pool.query<RegistrationRow>(
+    `UPDATE registrations
+        SET payment_status = 'processing', payment_operator = $1, payment_msisdn = $2, payment_failure = '',
+            payment_intent_id = NULL, payment_started_at = $3
+      WHERE id = $4 AND payment_status = 'failed'
+      RETURNING *`,
+    [operator, msisdn, new Date().toISOString(), id],
+  )
+  return rows[0] ?? null
+}
+
+export const markPaymentFailed = (pool: Pool, id: number, failure: string) =>
+  pool.query(
+    "UPDATE registrations SET payment_status = 'failed', payment_failure = $1 WHERE id = $2 AND payment_status = 'processing'",
+    [failure, id],
+  )
+
+/**
+ * Paiement confirmé : l'inscription est validée et le badge émis en une seule écriture.
+ * La condition sur payment_status rend l'opération idempotente (réponse de confirmation, webhook et
+ * interrogation du statut peuvent arriver tous les trois) : seul le premier appel renvoie la ligne.
+ */
+export async function markPaidAndValidate(pool: Pool, id: number, transactionId: string, badgeToken: string) {
+  const now = new Date().toISOString()
+  const { rows } = await pool.query<RegistrationRow>(
+    `UPDATE registrations
+        SET payment_status = 'succeeded', payment_failure = '', paid_at = $1, payment_reference = $2,
+            status = 'validated', badge_token = COALESCE(badge_token, $3), validated_at = $1, validated_by = NULL,
+            rejected_at = NULL, rejected_by = NULL, rejection_reason = ''
+      WHERE id = $4 AND payment_status <> 'succeeded'
+      RETURNING *`,
+    [now, transactionId, badgeToken, id],
+  )
+  return rows[0] ?? null
 }

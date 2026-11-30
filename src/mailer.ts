@@ -191,3 +191,29 @@ export const rejectionMail = (r: Registration, reason: string, inbox: string): M
     "L'équipe CONAGREC 1",
   ].join('\n'),
 })
+
+type PaidRegistration = Registration & {
+  last_name: string
+  phone: string
+  organization: string
+  payment_operator: string
+  payment_msisdn: string
+  payment_reference: string
+}
+
+/** Notification à l'organisation : inscription payée en ligne, validée automatiquement. */
+export const onlinePaymentMail = (r: PaidRegistration, inbox: string, feeLabel: string): Mail => ({
+  to: inbox,
+  replyTo: r.email,
+  subject: `Inscription payée en ligne ${r.reference} — ${oneLine(`${r.first_name} ${r.last_name}`)}`,
+  text:
+    lines([
+      ['Référence', r.reference],
+      ['Participant', `${r.first_name} ${r.last_name}`],
+      ['E-mail', r.email],
+      ['Téléphone', r.phone],
+      ['Église', r.organization],
+      ['Paiement', `${feeLabel} via ${r.payment_operator.toUpperCase()} (${r.payment_msisdn})`],
+      ['Transaction', r.payment_reference],
+    ]) + '\n\nPaiement confirmé par YabetooPay : inscription validée automatiquement, badge envoyé au participant.',
+})

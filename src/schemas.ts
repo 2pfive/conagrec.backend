@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { momoFields } from './payments.ts'
 
 // Mêmes règles que src/utils/validators.ts côté site : le serveur revalide toujours.
 const NAME = /^\p{L}[\p{L}\p{M}'’. -]*$/u
@@ -19,7 +20,7 @@ export const categories = [
 
 export const partnershipTypes = ['stand', 'prise-de-parole', 'visibilite', 'soutien-institutionnel', 'autre'] as const
 
-export const registrationSchema = z.object({
+const registrationBase = {
   lastName: name,
   firstName: name,
   phone,
@@ -29,9 +30,17 @@ export const registrationSchema = z.object({
   city: text(80).default('').refine((v) => v === '' || NAME.test(v)),
   category: z.enum(categories),
   notes: text(1000).default(''),
-  paymentReference: z.string().trim().min(6).max(60).regex(/^[\p{L}\p{N}._\- ]+$/u),
   consent,
+}
+
+/** Paiement manuel : le participant a déjà envoyé l'argent et saisit l'identifiant de transaction. */
+export const registrationSchema = z.object({
+  ...registrationBase,
+  paymentReference: z.string().trim().min(6).max(60).regex(/^[\p{L}\p{N}._\- ]+$/u),
 })
+
+/** Paiement en ligne (YabetooPay) : opérateur et numéro Mobile Money à débiter. */
+export const onlineRegistrationSchema = z.object({ ...registrationBase, ...momoFields })
 
 export const partnerSchema = z.object({
   organization: z.string().trim().min(1).max(160),
