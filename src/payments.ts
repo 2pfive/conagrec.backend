@@ -80,8 +80,10 @@ export function createPayments({
     const paid = await markPaidAndValidate(pool, r.id, state.transactionId ?? intentId, newToken())
     if (!paid) return // déjà traité par un autre canal
     await logAction(pool, SYSTEM_ADMIN_ID, 'payment_succeeded', paid.reference, state.transactionId ?? intentId)
-    const mails: Mail[] = [onlinePaymentMail(paid, config.mailInbox, formatFee(feeOf(paid, config)))]
-    if (config.siteUrl && paid.badge_token) mails.push(validationMail(paid, badgeUrl(paid.badge_token), config.mailInbox))
+    const link = config.siteUrl && paid.badge_token ? badgeUrl(paid.badge_token) : null
+    // La notification à l'organisation dit si le badge est vraiment parti (et en donne le lien).
+    const mails: Mail[] = [onlinePaymentMail(paid, config.mailInbox, formatFee(feeOf(paid, config)), link)]
+    if (link) mails.push(validationMail(paid, link, config.mailInbox))
     else console.error('[paiement] SITE_URL manquant : badge non envoyé pour', paid.reference)
     notify(mails)
   }

@@ -102,7 +102,9 @@ test('paiement réussi : inscription validée automatiquement, badge envoyé', a
   assert.equal(s.reference, reference)
   assert.match(s.badgeUrl ?? '', /^https:\/\/conagrec\.test\/badge\//)
   assert.ok(sent.find((m) => m.to === 'jean@example.com')?.text.includes(s.badgeUrl!))
-  assert.ok(sent.find((m) => m.to === 'contact@conagrec.com')?.subject.startsWith('Inscription payée en ligne'))
+  const orgMail = sent.find((m) => m.to === 'contact@conagrec.com')
+  assert.ok(orgMail?.subject.startsWith('Inscription payée en ligne'))
+  assert.ok(orgMail?.text.includes(s.badgeUrl!), "la notification à l'organisation contient le lien du badge")
 
   const token = s.badgeUrl!.split('/').pop()
   assert.equal((await fetch(`${base}/badges/${token}`)).status, 200)

@@ -202,7 +202,7 @@ type PaidRegistration = Registration & {
 }
 
 /** Notification à l'organisation : inscription payée en ligne, validée automatiquement. */
-export const onlinePaymentMail = (r: PaidRegistration, inbox: string, feeLabel: string): Mail => ({
+export const onlinePaymentMail = (r: PaidRegistration, inbox: string, feeLabel: string, badgeUrl: string | null): Mail => ({
   to: inbox,
   replyTo: r.email,
   subject: `Inscription payée en ligne ${r.reference} — ${oneLine(`${r.first_name} ${r.last_name}`)}`,
@@ -215,5 +215,9 @@ export const onlinePaymentMail = (r: PaidRegistration, inbox: string, feeLabel: 
       ['Église', r.organization],
       ['Paiement', `${feeLabel} via ${r.payment_operator.toUpperCase()} (${r.payment_msisdn})`],
       ['Transaction', r.payment_reference],
-    ]) + '\n\nPaiement confirmé par YabetooPay : inscription validée automatiquement, badge envoyé au participant.',
+      ['Badge', badgeUrl ?? ''],
+    ]) +
+    (badgeUrl
+      ? `\n\nPaiement confirmé par YabetooPay : inscription validée automatiquement. Le lien du badge ci-dessus a été envoyé à ${r.email}.`
+      : "\n\nPaiement confirmé par YabetooPay : inscription validée automatiquement.\nATTENTION : badge NON envoyé au participant (variable SITE_URL absente sur le serveur). Définir SITE_URL, puis « Renvoyer par e-mail » dans l'administration."),
 })
