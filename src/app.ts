@@ -23,7 +23,10 @@ export function createApp(pool: Pool, config: Config, mailer: Mailer = createMai
   // une panne SMTP ne doit jamais faire perdre une inscription.
   const notify = (mails: Mail[]) => {
     for (const mail of mails) {
-      if (mail.to === '') continue
+      if (mail.to === '') {
+        console.warn(`[mail] aucun destinataire (définir MAIL_TO ou SMTP_USER), e-mail non envoyé : « ${mail.subject} »`)
+        continue
+      }
       mailer.send(mail).catch((error: Error) => console.error(`[mail] échec « ${mail.subject} » : ${error.message}`))
     }
   }

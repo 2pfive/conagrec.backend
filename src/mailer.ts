@@ -106,7 +106,7 @@ export const partnerMail = (d: Data, inbox: string): Mail => ({
 export const contactMail = (d: Data, inbox: string): Mail => ({
   to: inbox,
   replyTo: d.email,
-  subject: `Contact site — ${oneLine(d.subject)}`,
+  subject: `Contact site — ${oneLine(d.subject) || `message de ${oneLine(d.name)}`}`,
   text: lines([
     ['Nom', d.name],
     ['E-mail', d.email],

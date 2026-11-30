@@ -82,3 +82,12 @@ test("e-mails : pas d'injection d'en-tête dans l'objet", async () => {
   assert.equal(sent.length, 1)
   assert.ok(!/[\r\n]/.test(sent[0]!.subject))
 })
+
+test('contact sans objet : accepté, objet de l’e-mail par défaut', async () => {
+  sent.length = 0
+  const res = await post('/contact-messages', { name: 'Paul Dupont', email: 'p@acme.cg', message: 'Bonjour, une question.', consent: 'true' })
+  assert.equal(res.status, 201)
+  await new Promise((r) => setTimeout(r, 20))
+  assert.equal(sent[0]?.subject, 'Contact site — message de Paul Dupont')
+  assert.equal(sent[0]?.replyTo, 'p@acme.cg')
+})

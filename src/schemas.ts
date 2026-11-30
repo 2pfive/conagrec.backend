@@ -46,7 +46,8 @@ export const partnerSchema = z.object({
 export const contactSchema = z.object({
   name,
   email,
-  subject: z.string().trim().min(1).max(160),
+  // Facultatif sur le site : l'objet peut être vide.
+  subject: text(160).default(''),
   message: z.string().trim().min(1).max(3000),
   consent,
 })
