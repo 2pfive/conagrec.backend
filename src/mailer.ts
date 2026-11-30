@@ -18,8 +18,8 @@ export function createMailer(config: Pick<Config, 'brevo' | 'smtp'>): Mailer {
   if (config.brevo) return createBrevoMailer(config.brevo)
   if (config.smtp) return createSmtpMailer(config.smtp)
   return {
-    async send(mail) {
-      console.warn(`[mail] envoi non configuré (BREVO_API_KEY ou SMTP_HOST), e-mail non envoyé : « ${mail.subject} »`)
+    async send() {
+      throw new Error('envoi non configuré (définir BREVO_API_KEY ou SMTP_HOST), e-mail non envoyé')
     },
   }
 }

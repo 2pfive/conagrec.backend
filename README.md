@@ -8,9 +8,9 @@ API d'inscription de **CONAGREC 1** (Brazzaville, 16-20 décembre 2026). Front-e
 
 ```bash
 npm install
-cp .env.example .env               # renseigner DATABASE_URL, CORS_ORIGINS, ADMIN_TOKEN
+cp .env.example .env               # renseigner DATABASE_URL, CORS_ORIGINS, SITE_URL, ADMIN_EMAIL/ADMIN_PASSWORD
 node --env-file=.env src/index.ts  # crée les tables au démarrage
-npm run dev:memory                 # sans PostgreSQL : base simulée en mémoire (données perdues à l'arrêt)
+npm run dev:memory                 # sans PostgreSQL : base en mémoire (perdue à l'arrêt), admin local admin@conagrec.local / admin-local-dev
 npm test                           # tests
 npm run typecheck
 ```
@@ -25,11 +25,25 @@ Côté site, définir `VITE_API_URL` (ex. `http://localhost:3000`).
 | `POST` | `/partner-requests` | `201` |
 | `POST` | `/contact-messages` | `201` |
 | `GET` | `/health` | `{ "ok": true }` |
-| `GET` | `/admin/registrations`, `/admin/partner-requests`, `/admin/contact-messages` | Lecture seule, `Authorization: Bearer <ADMIN_TOKEN>` |
+| `GET` | `/badges/:jeton` | Badge d'une inscription **validée** (sinon `404`) |
 
 Erreurs : `422` (validation), `429` (trop de requêtes), `400` (JSON invalide). Les règles de `src/schemas.ts` doivent rester alignées sur `src/utils/validators.ts` et `src/data/forms.ts` du front.
 
 L'inscription exige `paymentReference`, l'identifiant de la transaction Mobile Money (10.000 FCFA). Le paiement est vérifié manuellement par l'organisation.
+
+## Administration et validation des inscriptions
+
+1. Une inscription arrive en **attente** (`pending`). Le participant reçoit un e-mail de confirmation, sans badge ; l'organisation reçoit une notification avec le lien `SITE_URL/admin`.
+2. Un administrateur vérifie la transaction Mobile Money, puis **valide** : un jeton aléatoire est créé et le participant reçoit par e-mail le lien privé de son badge, `SITE_URL/badge/<jeton>`. Le code QR du badge renvoie à cette page, qui affiche « Inscription validée » quand on le scanne à l'accueil.
+3. Ou il **refuse**, avec un motif envoyé au participant. Un refus révoque un badge déjà émis.
+
+**Comptes** : un compte par membre de l'équipe (mot de passe haché avec scrypt, 12 caractères minimum). Le premier compte est créé au démarrage depuis `ADMIN_EMAIL` / `ADMIN_PASSWORD` si la base n'en contient aucun ; les suivants depuis l'écran « Comptes ». Sessions par jeton porteur (`Authorization: Bearer`), valables 12 h, révoquées à la déconnexion et au changement de mot de passe. Connexion limitée à 10 échecs / 15 min / IP. Toutes les actions sont tracées dans le journal.
+
+| Méthode | Route (toutes sauf `login` exigent une session) |
+|---|---|
+| `POST` | `/admin/login` · `/admin/logout` · `/admin/me/password` |
+| `GET` | `/admin/me` · `/admin/registrations[?status=pending\|validated\|rejected]` · `/admin/contact-messages` · `/admin/partner-requests` · `/admin/log` · `/admin/admins` |
+| `POST` | `/admin/registrations/:id/validate` · `/admin/registrations/:id/reject` (`{ reason }`) · `/admin/registrations/:id/resend-badge` · `/admin/admins` (`{ email, name, password }`) |
 
 ## E-mails
 
@@ -47,4 +61,4 @@ Si `BREVO_API_KEY` est défini, il est prioritaire. Sans aucun des deux, les e-m
 
 ## Pas encore fait
 
-Validation des paiements dans une interface d'administration, détection des doublons, suppression et export des données personnelles, déploiement.
+Rôles différenciés (tous les admins ont les mêmes droits), réinitialisation de mot de passe par e-mail, détection des doublons, suppression et export des données personnelles, déploiement.
