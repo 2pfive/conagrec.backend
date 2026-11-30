@@ -3,17 +3,23 @@ import type { Server } from 'node:http'
 import { after, before, test } from 'node:test'
 import { newDb } from 'pg-mem'
 import { createApp } from './app.ts'
+import type { Mail } from './mailer.ts'
 import { SCHEMA } from './db.ts'
 
 let server: Server
 let base = ''
-const config = { port: 0, databaseUrl: 'x', corsOrigins: ['http://localhost:5173'], adminToken: 'a'.repeat(24), trustProxy: false }
+const config = {
+  port: 0, databaseUrl: 'x', corsOrigins: ['http://localhost:5173'], adminToken: 'a'.repeat(24), trustProxy: false,
+  smtp: null, mailInbox: 'contact@conagrec.com', feeLabel: '10.000 FCFA',
+}
+const sent: Mail[] = []
+const fakeMailer = { send: async (mail: Mail) => { sent.push(mail) } }
 
 before(async () => {
   const { Pool } = newDb().adapters.createPg()
   const pool = new Pool()
   await pool.query(SCHEMA)
-  server = createApp(pool, config).listen(0)
+  server = createApp(pool, config, fakeMailer).listen(0)
   base = `http://localhost:${(server.address() as { port: number }).port}`
 })
 after(() => server.close())
@@ -55,4 +61,24 @@ test('admin : jeton requis, e-mail normalisé', async () => {
   const rows = (await res.json()) as { email: string }[]
   assert.equal(res.status, 200)
   assert.equal(rows[0]?.email, 'jean@example.com')
+})
+
+test("e-mails : notification à l'organisation et confirmation au participant", async () => {
+  sent.length = 0
+  const res = await post('/registrations', registration)
+  const { reference } = (await res.json()) as { reference: string }
+  await new Promise((r) => setTimeout(r, 20))
+  const toInbox = sent.find((m) => m.to === 'contact@conagrec.com')
+  const toParticipant = sent.find((m) => m.to === 'jean@example.com')
+  assert.ok(toInbox?.subject.includes(reference))
+  assert.equal(toInbox?.replyTo, 'jean@example.com')
+  assert.ok(toParticipant?.text.includes(reference))
+})
+
+test("e-mails : pas d'injection d'en-tête dans l'objet", async () => {
+  sent.length = 0
+  await post('/contact-messages', { name: 'Paul Dupont', email: 'p@acme.cg', subject: 'Salut\r\nBcc: x@y.z', message: 'Bonjour', consent: 'true' })
+  await new Promise((r) => setTimeout(r, 20))
+  assert.equal(sent.length, 1)
+  assert.ok(!/[\r\n]/.test(sent[0]!.subject))
 })

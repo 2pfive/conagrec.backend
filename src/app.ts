@@ -7,6 +7,7 @@ import type { Pool } from 'pg'
 import type { ZodType } from 'zod'
 import type { Config } from './config.ts'
 import { insertContact, insertPartner, insertRegistration } from './db.ts'
+import { contactMail, createMailer, partnerMail, registrationMails, type Mail, type Mailer } from './mailer.ts'
 import { contactSchema, partnerSchema, registrationSchema } from './schemas.ts'
 
 const safeEqual = (a: string, b: string) => {
@@ -15,8 +16,17 @@ const safeEqual = (a: string, b: string) => {
   return x.length === y.length && timingSafeEqual(x, y)
 }
 
-export function createApp(pool: Pool, config: Config) {
+export function createApp(pool: Pool, config: Config, mailer: Mailer = createMailer(config.smtp)) {
   const app = express()
+
+  // Envoyé après l'enregistrement en base et sans bloquer la réponse :
+  // une panne SMTP ne doit jamais faire perdre une inscription.
+  const notify = (mails: Mail[]) => {
+    for (const mail of mails) {
+      if (mail.to === '') continue
+      mailer.send(mail).catch((error: Error) => console.error(`[mail] échec « ${mail.subject} » : ${error.message}`))
+    }
+  }
   app.disable('x-powered-by')
   if (config.trustProxy) app.set('trust proxy', 1)
 
@@ -57,16 +67,19 @@ export function createApp(pool: Pool, config: Config) {
   app.post('/registrations', limiter, validated(registrationSchema), async (_req, res) => {
     const reference = await insertRegistration(pool, res.locals.data)
     res.status(201).json({ reference })
+    notify(registrationMails(res.locals.data, reference, config.mailInbox, config.feeLabel))
   })
 
   app.post('/partner-requests', limiter, validated(partnerSchema), async (_req, res) => {
     await insertPartner(pool, res.locals.data)
     res.status(201).json({ ok: true })
+    notify([partnerMail(res.locals.data, config.mailInbox)])
   })
 
   app.post('/contact-messages', limiter, validated(contactSchema), async (_req, res) => {
     await insertContact(pool, res.locals.data)
     res.status(201).json({ ok: true })
+    notify([contactMail(res.locals.data, config.mailInbox)])
   })
 
   // Lecture seule, protégée par un jeton. Désactivée si ADMIN_TOKEN est vide.
